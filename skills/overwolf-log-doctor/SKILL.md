@@ -1,6 +1,6 @@
 ---
 name: overwolf-log-doctor
-description: Use when an Overwolf app support-log bundle is in scope in ANY capacity — one bundle or many, as the main subject ("triage this user's logs") or as side evidence in a broader investigation (crash spikes, version regressions, missing or scarce log uploads). A bundle is a .zip from an app's "send logs" feature (filename like <complaint>_<YYYY-MM-DD>_<HH-MM-SS>_<appVersion>_<id>.zip) or its extracted folder. Covers syncing, login/auth, game events (GEP), crashes, updates, network, "it says X but it isn't working". Invoke BEFORE unzipping, listing, or reading any bundle contents by hand. Works for any Overwolf app.
+description: Use when an Overwolf app support-log bundle is in scope in ANY capacity — one bundle or many, as the main subject ("triage this user's logs") or as side evidence in a broader investigation (crash spikes, version regressions, missing or scarce log uploads). A bundle is a .zip from an app's "send logs" feature (filename like <complaint>_<YYYY-MM-DD>_<HH-MM-SS>_<appVersion>_<id>.zip) or its extracted folder. An ow-electron app's own log file (.log / .log.gz) counts too. Covers syncing, login/auth, game events (GEP), crashes, updates, network, "it says X but it isn't working". Invoke BEFORE unzipping, listing, or reading any bundle contents by hand. Works for any Overwolf app.
 ---
 
 # Overwolf Log Doctor
@@ -25,6 +25,10 @@ anything shareable, and mask identifiers yourself when quoting lines.
    it from context (the repo/conversation), or run once without `--app` to see the app
    list (`bundle.apps` / `otherApps`) and confirm with the user. Also note the complaint
    and any app version/timestamp in the zip filename.
+
+   An ow-electron app writes its own log instead of an Overwolf bundle: a `.log`,
+   `.log.gz` or a folder of them goes to the same command, read as a flat log of `--app`
+   (`bundle.layout: "flat"`; `references/bundle-anatomy.md`, last section).
 
 2. **Run the parser, scoped to the developer's app.** It extracts the zip itself and
    prints a structured diagnosis. Pass `--app` so it focuses on their app + Overwolf and

@@ -74,6 +74,21 @@ export const detectors = [
   }
   ```
 
+### Player handles to redact: `redactKeys`
+
+`--redact` learns player handles from the logs and masks every occurrence (see the CLI
+contract in `USING-WITH-AGENTS.md`). It knows the common handle fields (`playerName`,
+`battleTag`, `gamertag`, …: `HANDLE_KEYS` in `engine/redact.mjs`); a rule pack names its
+app's own, a string or a list of strings each:
+
+```js
+export const redactKeys = ["attacker", "victim", "matchingPlayerNames"];
+```
+
+Name only keys that hold a handle every time: a learned value is masked everywhere, so a
+key that sometimes holds a hero or a map name (`name`, `displayName`) masks that word
+throughout the report.
+
 ### Good practices
 
 - One detector = one idea. Prefer several focused detectors over one mega-regex.

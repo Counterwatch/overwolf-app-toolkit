@@ -2,7 +2,13 @@
 //
 //   2026-01-01 12:00:00,123 (INFO) Source.js (:42) - [Component/fn] Message
 //
-// The leading timestamp + (LEVEL) are reliable; everything after varies between
+// and for the shape a log file an app writes itself usually has (an ow-electron
+// app, where Overwolf keeps no log folder): an ISO-8601 timestamp, often UTC, and
+// a bare level word, `console.log` lines included:
+//
+//   2026-01-01T12:00:00.123Z ERROR [Component/fn] Message
+//
+// The leading timestamp + level are reliable; everything after varies between
 // apps, so we keep the whole remainder as `message` and best-effort lift a
 // leading [Component] tag for grouping. Lines that don't match a header (e.g.
 // stack-trace continuations) fold into the previous entry. Pure, no I/O.
@@ -23,6 +29,15 @@
 const LINE_RE =
   /^(?<ts>\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}[.,]\d{1,3})\s+\((?<level>[A-Za-z]+)\)\s*(?<rest>.*)$/;
 
+// A bare level word is only a level from this closed list, so a message that merely
+// starts with a capitalized word after an ISO timestamp is not mistaken for one.
+const BARE_LINE_RE =
+  /^(?<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?)\s+\[?(?<level>INFO|WARN|WARNING|ERROR|ERR|DEBUG|TRACE|FATAL|LOG|VERBOSE)\]?(?=\s|$)\s*(?<rest>.*)$/i;
+
+// An ISO-timestamped line with no level word is still a new entry, of unknown level.
+const ISO_ONLY_RE =
+  /^(?<ts>\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|[+-]\d{2}:?\d{2})?)\s+(?<rest>.*)$/;
+
 const MARKER_RE = /=+\s*new session\s*=+/i;
 
 /** @param {string} level @returns {LogLevel} */
@@ -30,13 +45,16 @@ function normalizeLevel(level) {
   const up = level.toUpperCase();
   if (up === "WARNING") return "WARN";
   if (up === "ERR") return "ERROR";
+  // console.log / verbose lines are the INFO tier: an app that logs through the console
+  // writes most of its lines this way.
+  if (up === "LOG" || up === "VERBOSE") return "INFO";
   if (["INFO", "WARN", "ERROR", "DEBUG", "TRACE", "FATAL"].includes(up)) {
     return /** @type {LogLevel} */ (up);
   }
   return "UNKNOWN";
 }
 
-/** Parse the OW timestamp ("2026-01-01 12:00:00,123") to epoch ms, or NaN. */
+/** Parse an OW ("2026-01-01 12:00:00,123", local) or ISO-8601 timestamp to epoch ms, or NaN. */
 function toEpoch(tsRaw) {
   return Date.parse(tsRaw.replace(" ", "T").replace(",", "."));
 }
@@ -58,9 +76,9 @@ function extractComponent(rest) {
 
 /** Parse a single physical line into a header entry, or null if it's not one. */
 function parseHeader(line) {
-  const m = LINE_RE.exec(line);
+  const m = LINE_RE.exec(line) ?? BARE_LINE_RE.exec(line) ?? ISO_ONLY_RE.exec(line);
   if (!m || !m.groups) return null;
-  const { ts, level, rest } = m.groups;
+  const { ts, level = "UNKNOWN", rest } = m.groups;
   const epoch = toEpoch(ts);
   return {
     raw: line,
@@ -85,7 +103,8 @@ export function parseLines(text) {
   // so a file's trailing newline doesn't leave every last entry ending in "\n".
   let pendingBlank = 0;
   for (const rawLine of String(text).split(/\n/)) {
-    const line = rawLine.replace(/\r$/, "");
+    // NUL padding is what a log file truncated under an open writer leaves behind.
+    const line = rawLine.replace(/\r$/, "").replace(/\0+/g, "");
     if (MARKER_RE.test(line)) {
       out.push({ raw: line, marker: true });
       pendingBlank = 0;

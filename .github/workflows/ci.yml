@@ -31,6 +31,9 @@ jobs:
       # exercising arg parsing, bundle walking, rule-pack loading and rendering.
       - name: CLI smoke test
         run: node engine/cli.mjs tests/fixtures/sample-bundle --app ExampleApp --rules tests/fixtures/rules-pack/index.mjs --report --redact
+      # The same for a log an ow-electron app wrote itself (a flat log, no bundle).
+      - name: CLI smoke test (flat log)
+        run: node engine/cli.mjs tests/fixtures/flat-log --app ExampleApp --rules tests/fixtures/rules-pack/index.mjs --report --redact
 
   checks:
     runs-on: ubuntu-latest

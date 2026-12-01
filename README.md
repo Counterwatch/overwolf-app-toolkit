@@ -41,7 +41,9 @@ node engine/cli.mjs "C:\path\to\SupportLogs.zip" --report --redact
 node engine/cli.mjs "<bundle>" --json --rules ./my-app-rules.mjs
 ```
 
-It accepts a `.zip` (extracted via your OS's unzip) or an already-extracted folder.
+It accepts a `.zip` (extracted via your OS's unzip) or an already-extracted folder, and
+a log your app wrote itself (an ow-electron app): a `.log`, a `.log.gz` or a folder of
+them, read as a flat log of `--app`.
 No clone needed — run it straight from npm with
 `npx -p overwolf-app-toolkit overwolf-log-doctor "<path>" --json`.
 

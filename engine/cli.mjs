@@ -5,22 +5,27 @@
 //   node engine/cli.mjs <zip|dir> [--json|--report] [--redact] [--rules <path>]
 
 import { diagnose } from "./diagnose.mjs";
-import { loadRulePack } from "./detectors.mjs";
+import { loadRulePackModule } from "./detectors.mjs";
 import { resolveBundleDir } from "./extract.mjs";
 import { createRedactor } from "./redact.mjs";
 
 const HELP = `overwolf-log-doctor — diagnose an Overwolf app support-log bundle
 
 Usage:
-  node engine/cli.mjs <path-to-zip-or-folder> [options]
+  node engine/cli.mjs <path-to-zip-or-folder-or-log> [options]
+
+  The input is an Overwolf "send logs" bundle (.zip or its folder), or a log your app
+  wrote itself (an ow-electron app): one .log / .log.gz file, or a folder of them.
 
 Options:
   --app <name>      Your app's name (the Apps/<name> folder). Focuses the report on
                     your app + Overwolf; other apps in the bundle are ignored. If
-                    omitted, the largest non-Overwolf app is assumed.
+                    omitted, the largest non-Overwolf app is assumed. A log your app
+                    wrote itself is filed under this name.
   --json            Emit the diagnosis as JSON (machine-readable; what the skill uses).
   --report          Emit a human-readable report (default).
-  --redact          Mask PII (emails, UUIDs, tokens, gamertags, home paths, IPs).
+  --redact          Mask PII (emails, UUIDs, tokens, gamertags, home paths, IPs, and
+                    every player handle learned from the logs' handle fields).
   --rules <path>    Load extra app-specific detectors from a JS/JSON rule pack.
   --limit <n>       Max distinct messages per section (default 8/5/6). Raise it for
                     apps with lots of distinct errors/warnings.
@@ -65,13 +70,17 @@ function renderReport(d) {
   const clean = (m, n = 160) => String(m).replace(/\n/g, " ⏎ ").slice(0, n);
 
   h("Overwolf Log Doctor — diagnosis");
-  lines.push(`Bundle valid: ${d.bundle.valid ? "yes" : "NO (does not look like an Overwolf bundle)"}`);
+  const layout = d.bundle.layout === "flat" ? "yes (a log the app wrote itself, not an Overwolf bundle)" : "yes";
+  lines.push(`Bundle valid: ${d.bundle.valid ? layout : "NO (neither an Overwolf bundle nor a log file)"}`);
   const oa = d.ownedApp ?? { name: d.bundle.primaryApp, inferred: true, matched: true, requested: null };
   let appLine = `Your app: ${oa.name ?? "(none detected)"}`;
   if (oa.requested && !oa.matched) appLine += ` — ⚠ requested "${oa.requested}" not found; nothing scoped to it`;
   else if (oa.inferred) appLine += ` (inferred as the largest non-Overwolf app — pass --app to confirm)`;
   lines.push(appLine);
   lines.push(`Files: ${d.bundle.fileCount} (${Object.entries(d.bundle.categories).map(([k, v]) => `${k}:${v}`).join(", ")})`);
+  for (const t of d.bundle.truncated ?? []) {
+    lines.push(`  ⚠ ${t.file}: ${t.bytes} bytes, only its last ${t.readBytes} read (the newest lines)`);
+  }
 
   if (Object.keys(d.environment).length) {
     h("Environment");
@@ -210,18 +219,21 @@ async function main() {
   }
 
   let extraDetectors = [];
+  let redactKeys = [];
   if (args.rules) {
     const { pathToFileURL } = await import("node:url");
     const { resolve } = await import("node:path");
-    extraDetectors = await loadRulePack(pathToFileURL(resolve(args.rules)).href);
+    ({ detectors: extraDetectors, redactKeys } = await loadRulePackModule(pathToFileURL(resolve(args.rules)).href));
   }
 
   const resolved = resolveBundleDir(args.input);
   try {
-    let diagnosis = diagnose(resolved.dir, { extraDetectors, ownedApp: args.app, limit: args.limit });
+    // The redactor reads every log first, to learn the player handles it must mask.
+    const redactor = args.redact ? createRedactor({ handleKeys: redactKeys }) : null;
+    let diagnosis = diagnose(resolved.dir, { extraDetectors, ownedApp: args.app, limit: args.limit, learn: redactor?.learn });
     // Don't leak the temp extraction path or input path in shareable output.
     diagnosis = { ...diagnosis, bundle: { ...diagnosis.bundle, root: resolved.extracted ? "(extracted)" : diagnosis.bundle.root } };
-    if (args.redact) diagnosis = createRedactor().redactDeep(diagnosis);
+    if (redactor) diagnosis = redactor.redactDeep(diagnosis);
 
     if (args.json) process.stdout.write(JSON.stringify(diagnosis, null, 2) + "\n");
     else {

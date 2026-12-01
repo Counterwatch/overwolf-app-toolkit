@@ -51,3 +51,30 @@ test("redactDeep walks nested objects and arrays", () => {
   assert.ok(!JSON.stringify(out).includes("user@example.com"));
   assert.ok(!JSON.stringify(out).includes("10.0.0.1"));
 });
+
+test("learns handles from handle fields and tags, and masks them in free text", () => {
+  const r = createRedactor();
+  r.learn('{"playerName":"ExamplePlayer","battleTag":"TagPlayer#1234"} seen OtherPlayer#5678');
+  const out = r.redact("ExamplePlayer killed TagPlayer; TagPlayer#1234 and OtherPlayer left; ExamplePlayers stays");
+  assert.ok(!/ExamplePlayer killed|TagPlayer|OtherPlayer/.test(out), out);
+  assert.match(out, /^<player#1> killed <player#2>; <player#2> and <player#3> left; ExamplePlayers stays$/, "a tag and its bare name share one placeholder; a longer word is not cut");
+});
+
+test("an app's own handle keys come from the rule pack, string arrays included", () => {
+  const r = createRedactor({ handleKeys: ["attacker", "matchingNames"] });
+  r.learn('{"attacker":"Attacker One","victim":"NotLearned","matchingNames":["ListedA","Listed\\"B"]}');
+  const out = r.redact("Attacker One vs NotLearned with ListedA and Listed\"B");
+  assert.equal(out, '<player#1> vs NotLearned with <player#2> and <player#3>');
+});
+
+test("learning skips placeholders, numbers, short values and generic name keys", () => {
+  const r = createRedactor();
+  r.learn('{"playerName":"null","userName":"ab","nickname":"12345","displayName":"Mercy","name":"Lijiang Tower"}');
+  assert.equal(r.redact("null ab 12345 Mercy Lijiang Tower"), "null ab 12345 Mercy Lijiang Tower");
+});
+
+test("handle keys match case-insensitively and ignore underscores", () => {
+  const r = createRedactor();
+  r.learn('{"player_name":"SnakeCase","BATTLENET_TAG":"Shouty#4321"}');
+  assert.equal(r.redact("SnakeCase Shouty"), "<player#1> <player#2>");
+});
