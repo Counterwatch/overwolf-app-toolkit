@@ -83,3 +83,25 @@ Sessions within a file are separated by a marker line:
 ```
 ================== new session ==================
 ```
+
+## A log the app wrote itself (ow-electron)
+
+An ow-electron app has no Overwolf client keeping a log folder, so it writes and uploads
+its own log: usually one file (often every rotation concatenated, so it can run past
+10 MB), with ISO-8601 timestamps, frequently UTC, and a bare level word:
+
+```
+2026-01-01T12:00:00.123Z ERROR [background] [Component/fn] Message
+2026-01-01T12:00:00.456Z LOG [in_game] a window's console line
+```
+
+The doctor reads it as a **flat** log (`bundle.layout: "flat"`): every loose `.log`/`.txt`
+file is the app's log, filed under `--app`, with no platform traces, no per-window files
+and no GEP provider logs, so the environment, the GEP section and the per-window
+weighting have less to work with. `LOG`/`VERBOSE` count as `INFO`, a line with a
+timestamp and no level is `UNKNOWN`, and NUL padding (what a file truncated under an
+open writer leaves) is dropped. A file over 16 MB is read from its end, and
+`bundle.truncated` says so.
+
+An app that forwards each window's console into one file should keep each line's level
+(`console-message` gives it): a window line written as `LOG` can never count as an error.

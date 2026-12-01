@@ -10,9 +10,10 @@
 // archive, prefer extracting it yourself and passing the resulting folder.
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 /** Try a sequence of host extractors until one succeeds. */
 function runFirstAvailable(commands) {
@@ -64,21 +65,36 @@ function extractZip(zipPath, destDir) {
   }
 }
 
+// A single log file an app wrote itself (an ow-electron app's own log, where Overwolf
+// keeps no bundle), read as a flat log. `.gz` is how such a log is usually uploaded.
+const PLAIN_LOG_RE = /\.(log|txt)$/i;
+const GZIP_LOG_RE = /\.(log|txt)\.gz$/i;
+
 /**
- * Resolve an input path to an analyzable directory.
+ * Resolve an input path to something `readBundle` reads: a directory, or one plain
+ * log file (`.log`/`.txt`, or gzipped as `.log.gz`).
  * @param {string} inputPath
  * @returns {{ dir: string, extracted: boolean, cleanup: () => void }}
  */
 export function resolveBundleDir(inputPath) {
   const st = statSync(inputPath); // throws a clear ENOENT if missing
-  if (st.isDirectory()) {
+  if (st.isDirectory() || (st.isFile() && PLAIN_LOG_RE.test(inputPath))) {
     return { dir: inputPath, extracted: false, cleanup: () => {} };
   }
-  if (!/\.zip$/i.test(inputPath)) {
-    throw new Error(`Expected a directory or a .zip file, got: ${inputPath}`);
+  if (!/\.zip$/i.test(inputPath) && !GZIP_LOG_RE.test(inputPath)) {
+    throw new Error(`Expected a directory, a .zip file or a .log file, got: ${inputPath}`);
   }
   const dest = mkdtempSync(join(tmpdir(), "owlog-extract-"));
-  extractZip(inputPath, dest);
+  if (GZIP_LOG_RE.test(inputPath)) {
+    try {
+      writeFileSync(join(dest, basename(inputPath).replace(/\.gz$/i, "")), gunzipSync(readFileSync(inputPath)));
+    } catch (err) {
+      rmSync(dest, { recursive: true, force: true });
+      throw new Error(`Could not gunzip "${inputPath}": ${err instanceof Error ? err.message : err}`);
+    }
+  } else {
+    extractZip(inputPath, dest);
+  }
   return {
     dir: dest,
     extracted: true,

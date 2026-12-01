@@ -30,7 +30,10 @@ node engine/cli.mjs <path> [--app <name>] [--json | --report] [--redact] [--rule
 ```
 
 - **`<path>`** — a `.zip` (extracted via the host's unzip) or an already-extracted
-  folder. Required.
+  folder; or a log the app wrote itself (an ow-electron app, where Overwolf keeps no
+  bundle): one `.log`/`.txt` file, a gzipped `.log.gz`, or a folder of them. A folder
+  with no Overwolf layout is read as that flat log (`bundle.layout: "flat"`), filed
+  under `--app`. Required.
 - **`--app <name>`** — the developer's app (the `Apps/<name>` folder; case-insensitive,
   substring ok). Scopes the report to that app + Overwolf; other apps in the bundle are
   ignored. If omitted, the largest non-Overwolf app is assumed (`ownedApp.inferred`).
@@ -38,7 +41,12 @@ node engine/cli.mjs <path> [--app <name>] [--json | --report] [--redact] [--rule
   integration point.
 - **`--report`** — human-readable report to stdout (default if neither flag given).
 - **`--redact`** — mask PII (emails, UUIDs, JWT/Bearer/Basic tokens, gamertags, home
-  paths, IPs) in the output. Use for anything shareable.
+  paths, IPs) in the output. Player handles are free text, so it also reads the logs
+  first and LEARNS them — the values of handle fields (`playerName`, `battleTag`, … and
+  the rule pack's `redactKeys`) and the names in `Name#1234` tags — then masks every
+  occurrence as `<player#n>`. A handle that is also a common word (a player named after
+  a hero) is masked wherever that word appears: it errs toward masking. Use for anything
+  shareable.
 - **`--rules <file>`** — load extra app-specific detectors from an ES module (see
   `references/extending-detectors.md`).
 - **Exit code** `0` on success, `1` on error or missing input. Errors and the
@@ -50,12 +58,14 @@ node engine/cli.mjs <path> [--app <name>] [--json | --report] [--redact] [--rule
 {
   "schema": "overwolf-log-doctor/diagnosis@1",
   "bundle": {
-    "valid": true,                      // false if it doesn't look like an Overwolf bundle
+    "valid": true,                      // false if neither an Overwolf bundle nor a log file
+    "layout": "overwolf",               // "overwolf" | "flat" (a log the app wrote itself) | "unknown"
     "root": "(extracted)",              // dir path, or "(extracted)" for a zip
     "primaryApp": "ExampleApp",         // the developer's app folder (null if none)
     "apps": [{ "name": "ExampleApp", "system": false, "files": 4, "bytes": 1234 }],
     "fileCount": 8,
-    "categories": { "app-log": 4, "platform-trace": 1, "crash": 1, "updater": 1 }
+    "categories": { "app-log": 4, "platform-trace": 1, "crash": 1, "updater": 1 },
+    "truncated": []                     // files over 16 MB, read from their end: { file, bytes, readBytes }
   },
   "ownedApp": {                         // which app the report is scoped to
     "name": "Counterwatch", "requested": "Counterwatch", "inferred": false, "matched": true

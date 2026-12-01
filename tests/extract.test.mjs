@@ -16,7 +16,7 @@ test("passes an existing directory through unchanged", () => {
 });
 
 test("rejects a non-zip file with a clear message", () => {
-  assert.throws(() => resolveBundleDir(join(FIXTURE, "Crash.json")), /directory or a \.zip/);
+  assert.throws(() => resolveBundleDir(join(FIXTURE, "Crash.json")), /a directory, a \.zip file or a \.log file/);
 });
 
 test("throws on a missing path", () => {

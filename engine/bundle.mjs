@@ -1,6 +1,11 @@
 // Understands the on-disk shape of an Overwolf "send logs" bundle: the platform
 // files at the root and the per-app log folders under Apps/. Categorizes every
 // file and picks the primary (non-Overwolf) app. Read-only filesystem access.
+//
+// An app that writes its own log (an ow-electron app: Overwolf keeps no log folder
+// for it) hands over a FLAT log instead — one file, or a folder of loose log files,
+// with no Apps/ layout and no platform traces. Those are read as the app's logs
+// (`layout: "flat"`), under the app name the caller asked for.
 
 import { readdirSync, statSync } from "node:fs";
 import { basename, join, relative, sep } from "node:path";
@@ -109,13 +114,53 @@ function categorize(rel, name) {
   return { category, app: null, window: null, rotation: null };
 }
 
+/** The app name a flat log is filed under when the caller named none. */
+export const FLAT_APP_FALLBACK = "app";
+
+const FLAT_LOG_RE = /\.(log|txt)$/i;
+
+/** "app.2.log" -> 2, "app.log" -> 0: a self-written log's rotation index. */
+function flatRotation(name) {
+  const m = /\.(\d+)\.(?:log|txt)$/i.exec(name);
+  return m ? Number(m[1]) : 0;
+}
+
+/** List the input: every file under a directory, or the one file given. */
+function listInput(path) {
+  let st;
+  try {
+    st = statSync(path);
+  } catch {
+    return [];
+  }
+  if (st.isFile()) return [{ path, rel: basename(path), name: basename(path), size: st.size }];
+  return walk(path);
+}
+
 /**
- * Build an inventory of a bundle directory.
+ * Build an inventory of a bundle directory, or of a flat log (one file or a folder of
+ * loose log files with no Overwolf layout).
  * @param {string} dir
- * @returns {{ valid: boolean, root: string, files: BundleFile[], apps: {name: string, system: boolean, bytes: number, files: BundleFile[]}[], primaryApp: string|null }}
+ * @param {{ flatApp?: string|null }} [opts]  flatApp: the app a flat log belongs to.
+ * @returns {{ valid: boolean, layout: "overwolf"|"flat"|"unknown", root: string, files: BundleFile[], apps: {name: string, system: boolean, bytes: number, files: BundleFile[]}[], primaryApp: string|null }}
  */
-export function readBundle(dir) {
-  const files = walk(dir).map((f) => ({ ...f, ...categorize(f.rel, f.name) }));
+export function readBundle(dir, opts = {}) {
+  let files = listInput(dir).map((f) => ({ ...f, ...categorize(f.rel, f.name) }));
+
+  // No Overwolf layout at all: a log the app wrote itself. Its loose log files are the
+  // app's logs; anything else in the folder keeps its category.
+  const overwolfLayout = files.some(
+    (f) => f.category === "platform-trace" || f.category === "app-log" || f.category === "system-app-log",
+  );
+  const flatApp = opts.flatApp || FLAT_APP_FALLBACK;
+  const flat = !overwolfLayout && files.some((f) => f.category === "other" && FLAT_LOG_RE.test(f.name));
+  if (flat) {
+    files = files.map((f) =>
+      f.category === "other" && FLAT_LOG_RE.test(f.name)
+        ? { ...f, category: /** @type {FileCategory} */ ("app-log"), app: flatApp, window: null, rotation: flatRotation(f.name) }
+        : f,
+    );
+  }
 
   /** @type {Map<string, {name: string, system: boolean, bytes: number, files: BundleFile[]}>} */
   const appMap = new Map();
@@ -139,16 +184,16 @@ export function readBundle(dir) {
       .filter((a) => !a.system)
       .sort((a, b) => b.bytes - a.bytes)[0]?.name ?? null;
 
-  // A directory is a plausible bundle if it has platform traces or any app logs.
-  const valid = files.some(
-    (f) => f.category === "platform-trace" || f.category === "app-log" || f.category === "system-app-log",
-  );
+  // A plausible bundle has platform traces or app logs; a flat log is valid as one.
+  const valid = overwolfLayout || flat;
+  const layout = overwolfLayout ? "overwolf" : flat ? "flat" : "unknown";
 
-  return { valid, root: dir, files, apps, primaryApp };
+  return { valid, layout, root: dir, files, apps, primaryApp };
 }
 
 /** Human label for a bundle file, used in reports. */
 export function fileLabel(f) {
-  if (f.app) return `Apps/${f.app}/${f.name}`;
+  // A flat log's file carries its app but sits in no Apps/ folder.
+  if (f.app && /(^|[\\/])apps[\\/]/i.test(f.rel)) return `Apps/${f.app}/${f.name}`;
   return f.rel.split(sep).join("/") || basename(f.path);
 }

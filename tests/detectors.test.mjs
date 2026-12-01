@@ -97,3 +97,26 @@ test("renderer-crash fires only on browser-crash files and captures app + native
   assert.equal(data.exceptions.length, 1);
   assert.match(data.exceptions[0], /SEHException \(0x80004005\)/);
 });
+
+test("loadRulePackModule returns the pack's redactKeys and validates them", async () => {
+  const { loadRulePackModule } = await import("../engine/detectors.mjs");
+  const { mkdtempSync, writeFileSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { pathToFileURL } = await import("node:url");
+  const dir = mkdtempSync(join(tmpdir(), "owlog-pack-"));
+  try {
+    const good = join(dir, "good.mjs");
+    writeFileSync(good, 'export const detectors = []; export const redactKeys = ["attacker"];');
+    const pack = await loadRulePackModule(pathToFileURL(good).href);
+    assert.deepEqual(pack.redactKeys, ["attacker"]);
+    const none = join(dir, "none.mjs");
+    writeFileSync(none, "export default [];");
+    assert.deepEqual((await loadRulePackModule(pathToFileURL(none).href)).redactKeys, []);
+    const bad = join(dir, "bad.mjs");
+    writeFileSync(bad, 'export const detectors = []; export const redactKeys = "attacker";');
+    await assert.rejects(loadRulePackModule(pathToFileURL(bad).href), /redactKeys must be an array/);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

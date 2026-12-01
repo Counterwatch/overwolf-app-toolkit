@@ -260,8 +260,26 @@ export const DETECTORS = [
  * @returns {Promise<Array<object>>}
  */
 export async function loadRulePack(specifier) {
+  return (await loadRulePackModule(specifier)).detectors;
+}
+
+/**
+ * Load a rule pack's detectors and its optional `redactKeys`: the app's own JSON keys
+ * whose string value is a player's handle, which `--redact` learns and masks
+ * (engine/redact.mjs → HANDLE_KEYS).
+ * @param {string} specifier
+ * @returns {Promise<{detectors: any[], redactKeys: string[]}>}
+ */
+export async function loadRulePackModule(specifier) {
   const mod = await import(specifier);
-  const list = mod.detectors ?? mod.default;
+  const redactKeys = mod.redactKeys ?? [];
+  if (!Array.isArray(redactKeys) || !redactKeys.every((k) => typeof k === "string" && k.length > 0)) {
+    throw new Error(`Rule pack "${specifier}": redactKeys must be an array of non-empty strings.`);
+  }
+  return { detectors: validateDetectors(specifier, mod.detectors ?? mod.default), redactKeys };
+}
+
+function validateDetectors(specifier, list) {
   if (!Array.isArray(list)) {
     throw new Error(
       `Rule pack "${specifier}" must export an array as \`detectors\` or default. ` +

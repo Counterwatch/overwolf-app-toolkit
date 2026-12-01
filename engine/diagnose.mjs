@@ -3,7 +3,7 @@
 //   correlate activity-vs-sync → build timeline → return one plain object.
 // The returned object is what the overwolf-log-doctor skill consumes.
 
-import { readFileSync } from "node:fs";
+import { closeSync, openSync, readFileSync, readSync } from "node:fs";
 
 import { readBundle, fileLabel, isPlatformApp, isGepProviderApp } from "./bundle.mjs";
 import { parseLines, splitSessions, timeSpan } from "./logline.mjs";
@@ -12,7 +12,10 @@ import { clusterMessages, distinctCount, normalizeMessage } from "./cluster.mjs"
 import { analyzeGep, correlateGepKeys } from "./gep.mjs";
 
 const PARSE_CATEGORIES = new Set(["platform-trace", "updater", "app-log", "system-app-log", "browser-crash"]);
-const MAX_READ_BYTES = 8 * 1024 * 1024;
+// Past this a file is read from its END: the newest lines are where a reported bug is.
+// An app's own log can run past what an Overwolf-rotated one ever does (one file
+// holding every rotation), so a cap that skipped the file would leave nothing.
+const MAX_READ_BYTES = 16 * 1024 * 1024;
 const MAX_EVIDENCE = 8;
 const MAX_TIMELINE = 80;
 const REPEAT_WINDOW_MS = 60 * 1000;
@@ -65,10 +68,27 @@ function windowWeight(window) {
   return 1;
 }
 
-function safeRead(path, size) {
-  if (size > MAX_READ_BYTES) return null;
+/**
+ * A file's text, or its last `cap` bytes when larger (from the first whole line in
+ * that window). `onTruncated` hears of each file read in part.
+ * @param {string} path @param {number} size
+ * @param {(readBytes: number) => void} [onTruncated] @param {number} [cap]
+ */
+function safeRead(path, size, onTruncated, cap = MAX_READ_BYTES) {
   try {
-    return readFileSync(path, "utf8");
+    if (size <= cap) return readFileSync(path, "utf8");
+    const buf = Buffer.alloc(cap);
+    const fd = openSync(path, "r");
+    let read = 0;
+    try {
+      read = readSync(fd, buf, 0, cap, size - cap);
+    } finally {
+      closeSync(fd);
+    }
+    const text = buf.subarray(0, read).toString("utf8");
+    const firstLine = text.indexOf("\n");
+    onTruncated?.(read);
+    return firstLine === -1 ? text : text.slice(firstLine + 1);
   } catch {
     return null;
   }
@@ -213,11 +233,14 @@ function crashSignal(files) {
 
 /**
  * Run the full diagnosis.
- * @param {string} dir  extracted bundle directory
- * @param {{ extraDetectors?: object[] }} [opts]
+ * @param {string} dir  extracted bundle directory, or one flat log file
+ * @param {{ extraDetectors?: object[], ownedApp?: string, limit?: number, learn?: (text: string) => void, maxReadBytes?: number }} [opts]
+ *   learn: hears every log text read, so a redactor can learn the identifiers in it
+ *   before it masks the diagnosis (`createRedactor().learn`). maxReadBytes: the per-file
+ *   read cap (default 16 MB), past which a file is read from its end.
  */
 export function diagnose(dir, opts = {}) {
-  const inventory = readBundle(dir);
+  const inventory = readBundle(dir, { flatApp: opts.ownedApp });
   const detectors = [...DETECTORS, ...(opts.extraDetectors ?? [])];
   const ownedApp = resolveOwnedApp(inventory, opts.ownedApp);
 
@@ -231,10 +254,13 @@ export function diagnose(dir, opts = {}) {
   const gepFiles = []; // the same logs, parsed, for the per-session delivery analysis
   const sessionsByFile = [];
 
+  /** @type {{file: string, bytes: number, readBytes: number}[]} */
+  const truncated = [];
   for (const f of inventory.files) {
     if (!PARSE_CATEGORIES.has(f.category)) continue;
-    const text = safeRead(f.path, f.size);
+    const text = safeRead(f.path, f.size, (readBytes) => truncated.push({ file: fileLabel(f), bytes: f.size, readBytes }), opts.maxReadBytes);
     if (text == null) continue;
+    opts.learn?.(text);
     const role = fileRole(f.category, f.app, ownedApp.name);
     if (f.category === "platform-trace") platformText += "\n" + text;
     if (role === "owned") appText += "\n" + text; // env facts come from the dev's own app
@@ -437,6 +463,7 @@ export function diagnose(dir, opts = {}) {
     schema: "overwolf-log-doctor/diagnosis@1",
     bundle: {
       valid: inventory.valid,
+      layout: inventory.layout,
       root: inventory.root,
       primaryApp: inventory.primaryApp,
       apps: inventory.apps.map((a) => ({
@@ -447,6 +474,7 @@ export function diagnose(dir, opts = {}) {
       })),
       fileCount: inventory.files.length,
       categories: countBy(inventory.files, (f) => f.category),
+      truncated,
     },
     ownedApp,
     environment,

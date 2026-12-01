@@ -1,0 +1,2 @@
+2026-01-01T10:00:00.000Z INFO [main] booting version 1.2.0
+2026-01-01T10:00:01.000Z LOG [background] [MatchService/start] Match started {"playerName":"ExamplePlayer","attacker":"OtherPlayer#2222"}
